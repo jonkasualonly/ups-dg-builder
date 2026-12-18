@@ -103,7 +103,7 @@ tr.flag td input{border-color:var(--mag)}
   <div id="empty" class="empty">Paste a job table to start. Each job then shows its UN number, section, watt-hours, weight and remark here.</div>
   <div class="scroll" id="tblWrap" hidden>
     <table class="stack" id="tbl">
-      <thead><tr><th>DN#</th><th>SKU</th><th>Qty</th><th>Country</th><th>UN</th><th>Section / PG</th><th>Wh</th><th>Boxes</th><th>Box weights</th><th>Remarks (CS) — editable</th><th>Letter</th></tr></thead>
+      <thead><tr><th>DN#</th><th>SKU</th><th>Qty</th><th>Country</th><th>UN</th><th>Section / PG</th><th>Wh</th><th>Boxes (items in each)</th><th>Box weights</th><th>Remarks (CS) — editable</th><th>Letter</th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
   </div>
@@ -556,7 +556,7 @@ function render() {
       <td class="num">${per(r => r.job.dn)}<br><span class="tag ${rv ? 'rv">Review' : 'ok">OK'}</span>${o.jobs.length > 1 ? ' <span class="tag ok">Combined</span>' : ''}</td>
       <td class="num">${per(r => r.job.sku)}</td><td>${per(r => r.job.qty)}</td><td>${esc(f.job.country)}</td>
       <td>${esc(f.un)}</td><td>${esc(sec)}</td><td>${per(r => r.wh ?? '')}</td>
-      <td class="num">${per(r => r.boxes.join(' + '))}</td><td class="num">${per(r => r.boxWts.join(' + ') + (r.wtDefault ? ' (default)' : ''))}</td>
+      <td class="num">${per(r => `${r.boxes.length} box${r.boxes.length > 1 ? 'es' : ''} (${r.boxes.join(' + ')} pcs)`)}</td><td class="num">${per(r => r.boxWts.join(' + ') + (r.wtDefault ? ' (default)' : ''))}</td>
       <td><input data-id="${esc(o.id)}" value="${esc(rem)}" aria-label="Remarks for order ${esc(o.id)}"></td>
       <td>${o.letter ? `<div class="let"><input data-ref="${esc(o.id)}" placeholder="DGP REF" value="${esc(state.refs[o.id] || '')}" aria-label="DGP REF for letter"><button type="button" data-letter="${esc(o.id)}">Letter</button></div>` : ''}</td></tr>`;
   }).join('');
