@@ -121,6 +121,7 @@ ul.how{margin:8px 0 16px;padding-left:20px;font-size:15px}ul.how li{margin:4px 0
   <summary>Rules and remarks</summary>
   <ul class="how">
     <li>UN3480: over 100 Wh is Section IA (Auth blank); 100 Wh and below is IB (Auth "IB"). No Wh in the SDS means review.</li>
+    <li>UN3090: lithium content from the SDS; over 1 g per cell or over 2 g per battery is Section IA, otherwise IB. No lithium content in the SDS: the master list's section is used; if that's missing too, review.</li>
     <li>Other DG: UN number and packing group come from the SDS. Each UN is then looked up in the built-in DG list for its shipping name, Auth and limits.</li>
     <li>Mode and remark: if passenger aircraft is allowed and every box fits the passenger limit, PASSENGER (AIR) with "Max net" + the passenger limit; otherwise Cargo (Air) with the cargo limit + "CAO". Then the labels: Battery Label (+ Handling Label for IB), Lithium Battery Mark for Section II, "Class X Label" for other classes, none for UN1950.</li>
     <li>Order qty is the number of items. Batteries go up to 6 per box, split as evenly as possible (13 → 4 + 4 + 5); one TSV row per box. Other DG goes in one box.</li>
@@ -174,6 +175,8 @@ function parseMaster(aoa) {
 const wtNum = s => { const m = String(s ?? '').match(/\d+(?:\.\d+)?/); return m ? parseFloat(m[0]) : null; };
 
 // ---- SDS text (all pages joined with newlines) ----
+// Some PDFs split words with spaces ("Transport i nformation"), so headings are matched loosely
+const loose = w => w.split('').map(c => c === ' ' ? '\\s+' : c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
 function parseSDS(text, filename = '') {
   const t = text.replace(/\u00a0/g, ' ');
   // The file name's 12-digit number is taken as the SKU; the 12NC inside is the fallback
@@ -181,22 +184,31 @@ function parseSDS(text, filename = '') {
   const nc = (String(filename).match(/(?<!\d)\d{12}(?!\d)/) || [])[0] || docNc;
   const name = clean((t.match(/Product Name\s+([\s\S]*?)\s+(?:Other means|Pure substance|1\.2\.)/) || [])[1] || '');
   const whm = t.match(/(\d+(?:\.\d+)?)\s*(?:WATT[\s-]*HOURS?|Wh)\b/i);
-  const s14 = t.search(/SECTION 14/i);
+  let s14 = t.search(/SECTION 14/i);
+  if (s14 < 0) s14 = t.search(new RegExp('(^|\\n)\\s*14\\.?\\s+' + loose('Transport information'), 'i'));
   let iata = s14 >= 0 ? t.slice(s14) : '';
   const cut = iata.search(/\bIMDG\b/); if (cut > 0) iata = iata.slice(0, cut);
   const pick = re => clean((iata.match(re) || [])[1] || '');
-  const un = digits(pick(/14\.1[^\n]*?(?:UN|ID)\s*(\d{4})/i) || (iata.match(/UN\s?(\d{4})/) || [])[1]);
+  const un = digits(pick(/14\.1[^\n]*?(?:UN|ID)\s*(\d{4})/i) || (iata.match(/UN\s?(\d{4})/) || [])[1] || (t.match(/UN\s?Number[^\n]*?UN\s?(\d{4})/i) || [])[1]);
   // PSN: text after "14.2 UN proper shipping name" up to 14.3, page footers removed
   let psn = (iata.match(/14\.2\s*UN proper shipping name\s*([\s\S]*?)\s*14\.3/i) || [])[1] || '';
+  if (!psn) psn = (iata.match(new RegExp(loose('Proper shipping name') + '\\s*:?\\s*([^\\n]+)', 'i')) || [])[1] || '';
   psn = clean(psn.replace(/Print Date[^\n]*\n?/g, ' ').replace(/P\d{10}-C\d+[^\n]*\n?/g, ' ').replace(/Revision date[^\n]*\n?/g, ' ').replace(/\n/g, ' '));
   const cls = pick(/14\.3\s*Transport hazard class\(es\)\s*([0-9.]+)/i);
   const pgRaw = pick(/14\.4\s*Packing group\s*([^\n]*?)(?:\s+Description|\n|$)/i);
   const pg = /^(I{1,3})$/.test(pgRaw) ? pgRaw : '';
   const cao = pick(/cargo only\s*(?:See\s*)?(\d{3})/i);
   const pax = pick(/passenger\s*(Forbidden|(?:See\s*)?\d{3})/i);
+  // Lithium metal content (g): first figure after "lithium content", skipping "not more than 1g"-type statements
+  let li = null, liPer = '';
+  for (const m of t.matchAll(/lithium (?:metal )?content/gi)) {
+    const win = t.slice(m.index, m.index + 220);
+    const n = [...win.matchAll(/(?<![\w.-])(\d+(?:\.\d+)?)\s*(?:g|grams?)?(?![\w%-])/gi)].find(x => !/(not more than|less than|exceed\w*|up to)\s*$/i.test(win.slice(0, x.index)));
+    if (n) { li = parseFloat(n[1]); liPer = /per\s+cell/i.test(win.slice(0, n.index)) ? 'cell' : 'battery'; break; }
+  }
   const eqTxt = psn + ' ' + iata;
   const equip = /contained in equipment|\b9(?:67|70)\b/i.test(eqTxt) ? 'contained' : /packed with equipment|\b9(?:66|69)\b/i.test(eqTxt) ? 'packed' : '';
-  return { nc, docNc, name, wh: whm ? parseFloat(whm[1]) : null, un, psn, cls, pg, cao, pax, equip, filename };
+  return { nc, docNc, name, li, liPer, wh: whm ? parseFloat(whm[1]) : null, un, psn, cls, pg, cao, pax, equip, filename };
 }
 
 // ---- Email table (array of rows of cell strings) ----
@@ -281,6 +293,14 @@ function buildJob(job, sds, master, opts = {}) {
     section = 'II';
     if (!sds.equip) flags.push('SDS does not say if batteries are contained in or packed with equipment');
     else letter = { un, equip: sds.equip, pi: { '3481': { packed: 966, contained: 967 }, '3091': { packed: 969, contained: 970 } }[un][sds.equip] };
+  } else if (un === '3090') {
+    // Lithium metal: SDS lithium content first (cell > 1 g or battery > 2 g = IA), else master list section
+    if (sds.li != null) {
+      section = sds.li > (sds.liPer === 'cell' ? 1 : 2) ? 'IA' : 'IB';
+      if (ml && ['IA', 'IB'].includes(ml.sec) && ml.sec !== section) flags.push(`Section mismatch (list ${ml.sec} / SDS ${section} at ${sds.li} g per ${sds.liPer})`);
+    } else if (ml && ['IA', 'IB'].includes(ml.sec)) section = ml.sec;
+    else flags.push('No lithium content in SDS and no section in master list');
+    auth = section === 'IB' ? 'IB' : '';
   } else if (battery) {
     flags.push(`No rule yet for battery UN${un}`);
   } else if (un) {
@@ -299,7 +319,7 @@ function buildJob(job, sds, master, opts = {}) {
   const pick = un ? dgSelect(un, { section, equip: LETTER_UNS.includes(un) ? sds?.equip : '', pg, cls: sds?.cls, psn }) : { row: null };
   const d = pick.row;
   if (un && !d) flags.push(`UN${un} not in DG list`);
-  if (pick.ambiguous) flags.push(`Several DG list entries for UN${un}: check shipping name`);
+  if (pick.ambiguous && !((un === '3480' || un === '3090') && !section)) flags.push(`Several DG list entries for UN${un}: check shipping name`);
   if (d) {
     const tech = (psn.match(/\(.*\)\s*$/) || [])[0] || '';
     psn = d[1] + (d[2] === 'Yes' ? (tech ? ' ' + tech.trim() : '') : '');
