@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UPS DG job file builder</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--sea:light-dark(#bfe3ee,#123544);--bg:light-dark(#fbfbf2,#0d1c24);--panel:light-dark(#ffffff,#13262f);--ink:light-dark(#13242e,#e4eef1);--soft:light-dark(#4d5f68,#9fb4bc);--line:light-dark(#d9dccd,#25414d);--brown:light-dark(#a8551b,#e39a5e);--mag:light-dark(#d6127e,#ff5aae)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Overpass,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-weight:800;line-height:1.05;margin:0}h2{font-size:22px}
+button,.btn{font:600 15px Overpass,system-ui,sans-serif;min-height:44px;padding:0 18px;border-radius:8px;border:2px solid var(--ink);background:var(--panel);color:var(--ink);cursor:pointer}
+button.main{background:var(--ink);color:var(--bg)}button:disabled{opacity:.45;cursor:default}
+input,textarea{font:16px Overpass,system-ui,sans-serif;color:var(--ink);background:var(--panel);border:1.5px solid var(--line);border-radius:8px;padding:10px}
+:focus-visible{outline:3px solid var(--mag);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}.scroll{overflow-x:auto}
+.muted{color:var(--soft);font-size:14px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--sea);border-bottom:3px solid var(--brown)}
+header .wrap{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:flex-end;justify-content:space-between;padding-block:28px 22px}
+header h1{font-size:clamp(32px,5vw,48px)}
+header p{margin:8px 0 0;max-width:60ch}
+.legend{display:grid;gap:8px;font-size:14px;background:var(--panel);border:1.5px solid var(--ink);border-radius:10px;padding:12px 14px;width:min(100%,380px)}
+.legend label{display:flex;gap:10px;align-items:center}.legend input{width:100%}
+.legend .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+</style>
+<header><div class="wrap">
+  <div>
+    <h1>UPS DG job file builder</h1>
+    <p>Paste the job table from the customer's email, drop in its SDS files, check the flagged rows, then download the import file.</p>
+  </div>
+  <div class="legend">
+    <div class="row"><b>Master list</b> <span id="mlStatus" class="muted">Loading…</span></div>
+    <div class="row"><label class="btn" for="mlFile" style="display:inline-flex;align-items:center">Load newer master list (.xlsx)</label><input id="mlFile" type="file" accept=".xlsx,.xls" hidden></div>
+    <label>User <input id="user" value="Sarimah" autocomplete="off"></label>
+  </div>
+</div></header>
+
+<style>
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:20px;padding-block:28px 8px}
+.card{background:var(--panel);border:1.5px solid var(--line);border-radius:12px;padding:18px;display:grid;gap:12px;align-content:start}
+.card h2 span{color:var(--brown);margin-right:6px}
+#paste{width:100%;min-height:150px;resize:vertical;font-size:14px}
+.drop{border:2px dashed var(--brown);border-radius:10px;padding:22px;text-align:center;background:light-dark(#fdf6ee,#1a2a2f)}
+.drop.over{background:var(--sea)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{font-size:13px;border:1.5px solid var(--line);border-radius:999px;padding:4px 10px}
+.chip.bad{border-color:var(--mag);color:var(--mag)}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+</style>
+<main class="wrap">
+<section class="steps">
+  <div class="card">
+    <h2><span>1</span>Paste the job table</h2>
+    <p class="muted" style="margin:0">Select the whole table in the email, including its header row, copy it, and paste it here. Paste again to add another email's jobs.</p>
+    <textarea id="paste" placeholder="Paste the email table here (Ctrl+V / ⌘V)"></textarea>
+    <div class="bar"><span id="jobCount" class="muted">No jobs yet</span><button id="clearJobs" type="button">Clear jobs</button></div>
+  </div>
+  <div class="card">
+    <h2><span>2</span>Add the SDS files</h2>
+    <label class="drop" id="drop" for="sdsFile"><b>Drop SDS PDFs here</b><br><span class="muted">or tap to choose. Matched to jobs by the 12NC number inside each SDS.</span></label>
+    <input id="sdsFile" type="file" accept="application/pdf,.pdf" multiple hidden>
+    <div id="sdsList" class="chips"></div>
+    <div class="bar"><span id="sdsMsg" class="muted"></span></div>
+  </div>
+</section>
+
+<style>
+.res{padding-block:20px 8px}
+.res .top{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between;margin-bottom:14px}
+.sum{display:flex;gap:18px;font-size:15px}.sum b{font-size:28px;line-height:1;display:block}
+.sum .rv b{color:var(--mag)}
+table{border-collapse:collapse;width:100%;background:var(--panel);font-size:14px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--soft);font-weight:600;white-space:nowrap;background:light-dark(#f2f4ea,#102028)}
+td.num{white-space:nowrap}
+tr.flag td:first-child{box-shadow:inset 4px 0 var(--mag)}
+td input{width:100%;min-width:220px;font-size:14px;padding:8px}
+tr.flag td input{border-color:var(--mag)}
+.tag{display:inline-block;font-size:12px;font-weight:600;border-radius:6px;padding:1px 7px;border:1.5px solid currentColor}
+.tag.rv{color:var(--mag)}.tag.ok{color:var(--soft)}
+.empty{padding:40px 16px;text-align:center;color:var(--soft);background:var(--panel);border:1.5px dashed var(--line);border-radius:12px}
+#toast{min-height:22px}
+</style>
+<section class="res">
+  <div class="top">
+    <h2>3 · Check and download</h2>
+    <div class="sum"><div><b id="nJobs">0</b>jobs</div><div class="rv"><b id="nRev">0</b>to review</div></div>
+    <div class="bar">
+      <button id="dl" class="main" type="button" disabled>Download file</button>
+      <button id="copy" type="button" disabled>Copy TSV</button>
+    </div>
+  </div>
+  <div id="toast" class="muted"></div>
+  <div id="empty" class="empty">Paste a job table to start. Each job then shows its UN number, section, watt-hours, weight and remark here.</div>
+  <div class="scroll" id="tblWrap" hidden>
+    <table class="stack" id="tbl">
+      <thead><tr><th>Job</th><th>DN#</th><th>SKU</th><th>Qty</th><th>Country</th><th>UN</th><th>Section / PG</th><th>Wh</th><th>Weight</th><th>Remarks (CS) — editable</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</section>
+
+<style>
+details{margin:28px 0 48px;background:var(--panel);border:1.5px solid var(--line);border-radius:12px;padding:6px 18px}
+summary{cursor:pointer;font-weight:800;font-size:18px;min-height:44px;display:flex;align-items:center}
+.rules{display:grid;gap:8px;margin:8px 0 14px}
+.rule{display:grid;grid-template-columns:90px 90px minmax(0,1fr) 44px;gap:8px}
+.rule button{padding:0;border-width:1.5px}
+ul.how{margin:8px 0 16px;padding-left:20px;font-size:15px}ul.how li{margin:4px 0}
+</style>
+<details id="rulesBox">
+  <summary>Rules and remarks</summary>
+  <ul class="how">
+    <li>UN3480: over 100 Wh is Section IA (Auth blank); 100 Wh and below is IB (Auth "IB"). No Wh in the SDS means review.</li>
+    <li>Other DG: UN number, shipping name and packing group come from the SDS; cargo aircraft by default.</li>
+    <li>Weight is the master list net weight × order qty. A battery not in the list uses 0.2 per unit; anything else not in the list is flagged.</li>
+    <li>Any mismatch between the SDS, the master list and the email's UN number is flagged as REVIEW in Remarks.</li>
+  </ul>
+  <b>Remark for each UN and section</b>
+  <div class="rules" id="rules"></div>
+  <div class="bar" style="margin-bottom:14px"><button id="addRule" type="button">Add rule</button><button id="saveRules" class="main" type="button">Save rules in this browser</button><span id="rulesMsg" class="muted"></span></div>
+</details>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+const MASTER_DEFAULT = {"rows":[{"pn":"452213074033","desc":"ABSORBER ASSEMBLY","cls":"2.2","un":"1046","sec":"","wt":"0.1 kg"},{"pn":"459800269791","desc":"OPTICAL CLEANING KIT","cls":"3","un":"1219","sec":"II","wt":"0.1 L"},{"pn":"989600216801","desc":"PAINT REPAIR SET C/V YELLOW","cls":"3","un":"1263","sec":"II","wt":"0.06 L"},{"pn":"459801096291","desc":"LAK REP. SET Alpine White","cls":"3","un":"1263","sec":"II","wt":"0.06 L"},{"pn":"453199902082","desc":"Touch up paint L30","cls":"3","un":"1263","sec":"III","wt":"0.2 L"},{"pn":"459800204671","desc":"MR COVERS PAINT TOUCH UP SET","cls":"3","un":"1263","sec":"II","wt":"0.3L"},{"pn":"453567066131","desc":"PAINT, TOUCH UP-WHITE(BRUSH)","cls":"3","un":"1263","sec":"II","wt":"0.015 L"},{"pn":"451213422332","desc":"COLOR REPAIR STICK (SIGNAL WHITE)","cls":"3","un":"1263","sec":"II","wt":"0.01 L"},{"pn":"132205111173","desc":"REPAIR PAINT DARK GREY","cls":"3","un":"1263","sec":"II","wt":"0.04 L"},{"pn":"132205111189","desc":"REPAIR PAINT SILVER 10799","cls":"3","un":"1263","sec":"II","wt":"0.01 L"},{"pn":"132205411156","desc":"PAINT MUSHROOM NR 40383","cls":"3","un":"1263","sec":"II","wt":"0.01 L"},{"pn":"132205111168","desc":"REPAIR PAINT GREY","cls":"3","un":"1263","sec":"II","wt":"0.025 L"},{"pn":"459800932031","desc":"PAINT, TOUCH-UP 90273 ALPINE WHITE","cls":"3","un":"1263","sec":"II","wt":"0.215 L"},{"pn":"459800932051","desc":"PAINT, TOUCH-UP 11609 CHALK GREY","cls":"3","un":"1263","sec":"II","wt":"0.015 L"},{"pn":"459800932071","desc":"PAINT, TOUCH-UP 11612 DARK SLATE","cls":"3","un":"1263","sec":"II","wt":"0.015 L"},{"pn":"132205477247","desc":"PAINT, MUSHROOM TONE .6OZ HAZ","cls":"3","un":"1263","sec":"II","wt":"0.018 L"},{"pn":"459801647461","desc":"FCO72800711 KIT INCISIVE CT SN: 50007","cls":"8","un":"1760","sec":"II","wt":""},{"pn":"453567066181","desc":"PAINT, TOUCH UP-WHITE,AEROSOL","cls":"2.1","un":"1950","sec":"","wt":""},{"pn":"453567139631","desc":"ENDUST FOR ELECTRONICS","cls":"2.1","un":"1950","sec":"","wt":"0.284kg"},{"pn":"453567066161","desc":"PAINT. TOUCH UP-LIGHT GRAY.AEROSOL","cls":"2.1","un":"1950","sec":"-","wt":"0.255 kg"},{"pn":"453566504051","desc":"LUBRICANT SYNTHETIC/W/PTFE","cls":"2.1","un":"1950","sec":"-","wt":"0.311 kg"},{"pn":"459800932061","desc":"Paint Aerosol 11612 Dark Slate","cls":"2.1","un":"1950","sec":"-","wt":"0.215 kg"},{"pn":"453566076611","desc":"LUBRICANT LPS#1","cls":"2.1","un":"1950","sec":"-","wt":"0.312 kg"},{"pn":"459800932061","desc":"PAINT. AEROSOL 11612 DARK SLATE","cls":"2.1","un":"1950","sec":"-","wt":"0.215 kg"},{"pn":"453567066151","desc":"PAINT, TOUCH UP- MUSHROOM, AEROSOL","cls":"2.1","un":"1950","sec":"-","wt":"0.215 kg"},{"pn":"459800932021","desc":"PAINT. AEROSOL 90273 ALPINE WHITE","cls":"2.1","un":"1950","sec":"-","wt":"0.215 kg"},{"pn":"989803100851","desc":"GAS CAL 2 CYLINDERS FOR TCPC02, 6/BX","cls":"2.2","un":"1956","sec":"-","wt":"0.12 kg"},{"pn":"989803100841","desc":"GAS CAL 1 CYLINDERS FOR TCPC02, 6/BX","cls":"2.2","un":"1956","sec":"-","wt":"0.12 kg"},{"pn":"989803190141","desc":"CAL GAS, AEROSOL, 5% CO2 Balance N2","cls":"2.2","un":"1956","sec":"-","wt":"0.1 kg"},{"pn":"451213421552","desc":"REPL. KIT WIRE ROPE 4147 mm (Old Column)","cls":"9","un":"1992","sec":"II","wt":"0.2 L"},{"pn":"451213421552","desc":"REPL. KIT WIRE ROPE 4147 mm (Old Column)","cls":"3(6.1)/9","un":"19923082","sec":"II/III","wt":"0.46L / 0.05L"},{"pn":"453567461282","desc":"PRIMER. DOW. PMT","cls":"3","un":"1993","sec":"II","wt":"0.34L"},{"pn":"452215022732","desc":"REPLACEMENT PARTS COLDHEAD","cls":"9","un":"3077","sec":"III","wt":"0.02 kg"},{"pn":"452215022732","desc":"REPLACEMENT PARTS COLDHEAD","cls":"9","un":"3082","sec":"III","wt":""},{"pn":"452230028752","desc":"GREASE CARTRIDGE (MOLUB ALLOY 823-2 FM)","cls":"9","un":"3082","sec":"III","wt":"0.5 L"},{"pn":"453560138401","desc":"GREASE.MULTI-PURPOSE GREEN 14OZ/TUBE","cls":"9","un":"3082","sec":"III","wt":""},{"pn":"453560310811","desc":"FSKIT.FORTE RADIUS SCREW SWAP","cls":"9","un":"3082","sec":"III","wt":""},{"pn":"453566132481","desc":"LUBRICANT","cls":"9","un":"3082","sec":"III","wt":"0.08 L"},{"pn":"453501000101","desc":"MEU BATTERY SET (8 PIECES)","cls":"9","un":"3090","sec":"IB","wt":"0.2kg"},{"pn":"453563377901","desc":"LITHIUM BATTERY REPL KIT","cls":"9","un":"3090","sec":"IB","wt":"0.2kg"},{"pn":"989803121381","desc":"HS1 BATTERY PACK","cls":"9","un":"3090","sec":"IA","wt":"0.2kg"},{"pn":"451213472142","desc":"EXCH.SKYPLATE DETECTOR LARGE (EZ1.2)","cls":"9","un":"3091","sec":"II","wt":""},{"pn":"453564369871","desc":"PCA MAIN BOARD C-ARM211B V1.1 PB FREE","cls":"9","un":"3091","sec":"II","wt":""},{"pn":"453564656351","desc":"GS20 ARM21 WITHOUT WIFI AND TOUCH","cls":"9","un":"3091","sec":"II","wt":""},{"pn":"454110614694","desc":"PC BOARD(NOT INCLUDING THE HARD DISK)","cls":"9","un":"3091","sec":"II","wt":""},{"pn":"454110629091","desc":"DELL T5600 COMPUTER","cls":"9","un":"3091","sec":"II","wt":""},{"pn":"459800931362","desc":"GEO IPC IVYBRIDGE WITH ZMP CAN AND IO","cls":"9","un":"3091","sec":"II","wt":""},{"pn":"453567528582","desc":"EXCH.SKYPLATE DETECTOR LARGE (EZ1.0)","cls":"9","un":"3091","sec":"II","wt":""},{"pn":"989701002556","desc":"EXCH.SKYPLATE DETECTOR LARGE (EZ1.0)","cls":"9","un":"3091","sec":"II","wt":""},{"pn":"451261001391","desc":"GAS ANESTHETIC CAL GAS","cls":"2.2(5.1)","un":"3156","sec":"","wt":"0.1kg"},{"pn":"453567135962","desc":"EXTENDED PHANTOM PERFORMANCE KIT","cls":"8","un":"3265","sec":"II","wt":"0.8 L"},{"pn":"989603031601","desc":"GRAD COIL KIT AZ8104","cls":"8","un":"3265","sec":"II","wt":"0.05 L"},{"pn":"989603031621","desc":"GRAD COIL KIT NX1164","cls":"8","un":"3265","sec":"II","wt":"0.005 L"},{"pn":"459801778031","desc":"BIOCIDE ASSEMBLY","cls":"8","un":"3265","sec":"II","wt":"0.005 L"},{"pn":"459800843501","desc":"KIT-HEAD PHANTOM","cls":"8","un":"3265","sec":"II","wt":"0.946 L"},{"pn":"989603031602","desc":"GRAD COIL KIT AZ8104","cls":"8","un":"3266","sec":"II","wt":"0.01 L"},{"pn":"453566132351","desc":"LOCTITE 425","cls":"9","un":"3334","sec":"III","wt":"0.02 L"},{"pn":"132251697002","desc":"LOCTITE 406","cls":"9","un":"3334","sec":"III","wt":"0.02L"},{"pn":"451220106903","desc":"BATTERY FOR WIRELESS PORTABLE DETECTOR","cls":"9","un":"3480","sec":"IB","wt":"0.2kg"},{"pn":"451220109882","desc":"EXCHANGEABLE BATTERY FOR SKYPLATE","cls":"9","un":"3480","sec":"IB","wt":"0.2kg"},{"pn":"451220111221","desc":"EXCHANGEABLE BATTERY PAXSCAN 4336W","cls":"9","un":"3480","sec":"IB","wt":"0.2kg"},{"pn":"451261003001","desc":"IV BAT LITHIUM ION KIT (2X M4605A)","cls":"9","un":"3480","sec":"IB","wt":"0.2kg"},{"pn":"453561446194","desc":"CX50 SYSTEM BATTERY, 14.4V 84.42WH LI","cls":"9","un":"3480","sec":"IB","wt":"0.2kg"},{"pn":"453561731923","desc":"OE2 BATTERY, UR18650A CELL (IS 16046)","cls":"9","un":"3480","sec":"IB","wt":"0.2kg"},{"pn":"453561860183","desc":"SERVICE KIT, SINGLE BATTERY,MALAYSIAN C","cls":"9","un":"3480","sec":"IB","wt":"0.2kg"},{"pn":"453561990901","desc":"SERVICE KIT, SINGLE BATTERY,7S2P CELLS","cls":"9","un":"3480","sec":"IB","wt":"0.2kg"},{"pn":"459800426201","desc":"WFS BATTERY","cls":"9","un":"3480","sec":"IB","wt":"0.2kg"},{"pn":"989803152881","desc":"BATT 3.7V, WRLS.PAT.MDLE.ROHS","cls":"9","un":"3480","sec":"IB","wt":"0.2kg"},{"pn":"989803196521","desc":"X3/MX100 LITHIUM ION BATTERY","cls":"9","un":"3480","sec":"IB","wt":"0.2kg"},{"pn":"989805626941","desc":"ASSY BATTERY LI-LON 11AH.V60","cls":"9","un":"3480","sec":"IA","wt":"0.2kg"},{"pn":"989803148701","desc":"MP2_X2 BATTERY 10.8V 1AH LILON","cls":"9","un":"3480","sec":"IB","wt":"0.2kg"},{"pn":"453564423411","desc":"AVCL-US REPLACEMENT XDR WMTS","cls":"9","un":"3481","sec":"II","wt":""},{"pn":"453564423421","desc":"AVCL-TOCO REPLACEMENT XDR WMTS","cls":"9","un":"3481","sec":"II","wt":""},{"pn":"989603022501","desc":"GRAD COIL KIT NX1106 & AZ8104","cls":"8","un":"32653266","sec":"II","wt":"0.05L/0.005L"},{"pn":"989603022491","desc":"GRAD COIL KIT NX1164 & AZ8104","cls":"8","un":"17603265","sec":"III/II","wt":"0.05L/0.005L"},{"pn":"453567023141","desc":"LUBRICANT KIT","cls":"2.1/9","un":"19503082","sec":"III","wt":"0.113kg/0.08L"},{"pn":"459800918781","desc":"MVS BUMPERS PACKED","cls":"8 & 9","un":"27353082","sec":"II/III","wt":"0.15L/0.15L"},{"pn":"453567972921","desc":"GROUT-W/NON-REG. HARDENER FOR TRANSPORTA","cls":"9 / 8","un":"30822735","sec":"III/III","wt":"10.5L / 0.84L"},{"pn":"989603022491","desc":"GRAD COIL KIT NX1164 & AZ8105","cls":"8","un":"32653266","sec":"II/II","wt":"0.005L/0.05L"},{"pn":"989603022491","desc":"GRAD COIL KIT NX1164 & AZ8104","cls":"8","un":"32663265","sec":"II/II","wt":"0.05L/0.005L"},{"pn":"459800932041","desc":"PAINT, AEROSOL 11609 CHALK GREY","cls":"2.1","un":"1950","sec":"-","wt":"0.215 kg"},{"pn":"453567066121","desc":"PAINT, TOUCH UP-YELLOW(BRUSH)","cls":"3","un":"1263","sec":"II","wt":"0.05 L"},{"pn":"451214885781","desc":"HV CONNECTION SERVICE KIT","cls":"4.1","un":"3175","sec":"II","wt":"0.4 kg"},{"pn":"989803152641","desc":"CAL GAS, AEROSOL CO-2","cls":"2.2(5.1)","un":"3156","sec":"","wt":"0.1 kg"},{"pn":"453562070291","desc":"COMPRESSED AIR","cls":"2.2","un":"3159","sec":"","wt":"0.283 kg"},{"pn":"453562163191","desc":"TRANSDUCER CONNECTOR FIELD CLEANING KIT","cls":"2.2","un":"3159","sec":"","wt":"0.3 kg"},{"pn":"453199904311","desc":"KLUBER LUBRICATION SPRAYCAN SP","cls":"2.1","un":"1950","sec":"-","wt":"0.2 kg"},{"pn":"459801049671","desc":"Philips e-Alert Base Kit","cls":"9","un":"3077","sec":"-","wt":"2 kg"},{"pn":"453566132521","desc":"PIPE COMPOUND","cls":"9","un":"3082","sec":"III","wt":"0.3 L"},{"pn":"131250130902","desc":"ALTEMP Q NB 50, 25 G","cls":"9","un":"3082","sec":"III","wt":"0.08 L"},{"pn":"453560138041","desc":"LUBRIPLATE #630-2","cls":"9","un":"3082","sec":"III","wt":"nd per pc net"},{"pn":"453567517502","desc":"KIT-INFANT PHANTOM PERFORMANCE","cls":"8","un":"3265","sec":"II","wt":"0.473 L"},{"pn":"452213262382","desc":"REFILL BOTTLE 100 CC ECC","cls":"9","un":"3082","sec":"III","wt":""},{"pn":"453560137951","desc":"ADH LOCTITE PRISM 454","cls":"9","un":"3334","sec":"III","wt":"0.02 L"},{"pn":"132252645202","desc":"Locking varnish, red Z 749","cls":"3","un":"1263","sec":"II","wt":"0.1 L"},{"pn":"132254184902","desc":"LOCTITE EPOXY ADH. HYSOL EA 9464 50ML","cls":"9 / 8","un":"30822735","sec":"III / III","wt":"0.025 L / 0.025 L"},{"pn":"452213319393","desc":"TROLLEY HYDRAULIC OIL","cls":"9","un":"3548","sec":"","wt":"0.4 L"},{"pn":"132253787804","desc":"POWERSIL PASTE AP, 5 G","cls":"4.1","un":"3175","sec":"II","wt":""},{"pn":"452213238294","desc":"ECC PHANTOM","cls":"9","un":"3082","sec":"III","wt":"1.0 L"},{"pn":"453567300741","desc":"BOTTLE, CORROSION INHIBITOR","cls":"3","un":"1993","sec":"III","wt":"0.12 L"},{"pn":"300011631001","desc":"FCO78100560 MA WB30S PDB HD ASSY","cls":"9","un":"3334","sec":"III","wt":"0.11 L"},{"pn":"300013634471","desc":"FCC72200581 Correction FlexMove Carriage","cls":"9","un":"3363","sec":"","wt":"0.5L"},{"pn":"300015408311","desc":"FCO72200628\r\n\r\nBATTERY\r\n\r\nDEPLETION\r\n\r\nALLURA\r\n\r\nPC","cls":"9","un":"3090","sec":"IB","wt":"0.003 kg"},{"pn":"300008460222","desc":"BATTERY LIFEPO4 51.2V 60AH SAT-CC01524","cls":"9","un":"3480","sec":"IA","wt":"27.0 kg"},{"pn":"459801201103","desc":"FRU, SYSTEM PHANTOM FOR CHESS","cls":"8","un":"3265","sec":"III","wt":"8.55 L (9 bottles)"},{"pn":"454000107261","desc":"ALCOHOL, ETHYL USP, ACS 200 PROOF","cls":"3","un":"1170","sec":"II","wt":"0.5 L"},{"pn":"300008444091","desc":"GP360 Grease","cls":"9","un":"3082","sec":"III","wt":"1.0 L"},{"pn":"989803162051","desc":"ANESTHETIC OXYGEN (O2) SENSOR","cls":"9","un":"3363","sec":"","wt":"0.5L"},{"pn":"451220111222","desc":"EXCHANGEABLE BATTERY PAXSCAN4336W","cls":"9","un":"3480","sec":"IB","wt":"0.2 kg"},{"pn":"300013554731","desc":"FCO72200578 FLEXMOVE LOCT_BOLTS_GR_CAP","cls":"9","un":"3082","sec":"III","wt":"10ml"}],"filename":"UPS_Inventory_Master_List_Updated_26_Aug_2019.xlsx","updatedAt":1797474544761};
+// ===== Core logic: shared by the page and the node tests =====
+const DEF = {
+  jobDesc: 'UPS', shipper: 'UPS', airport: 'SINGAPORE', shipType: 'Non Radioactive',
+  pack: 'Fibreboard Box', packCode: 'STD', mode: 'Cargo (Air)', pickup: '-',
+  batteryDefaultWt: 0.2
+};
+const HEADER = ['', 'Ship to', 'Job Description', 'Shipper', 'Consignee', 'Airport Departure', 'Airport Destination', 'Airway Bill No.', 'Shipper Reference Number', 'Shipment Type', 'UN or ID NO.', 'Proper shipping name', 'Packing Group', 'PCS/AP Qty', 'Type of Packing', 'Weight', 'Pack', 'Label Marking', 'OP Qty', 'Auth', 'User', 'Reference Number', 'Remarks (CS)', 'Pickp Address', 'Ship To Address', 'Mode of Transport', 'Services', 'Service Qty', 'Signature'];
+const DEFAULT_REMARKS = {
+  '3480|IA': 'Max net 35kg, CAO & Battery Label',
+  '3480|IB': 'Max net 10kg, CAO, Battery Label & Handling Label',
+  '3266|II': 'Max net 30L, CAO & Class 8 Label'
+};
+const BATTERY_UNS = ['3480', '3481', '3090', '3091'];
+const digits = s => String(s ?? '').replace(/\D/g, '');
+const clean = s => String(s ?? '').replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').trim();
+
+// ---- Master list (rows from SheetJS sheet_to_json header:1) ----
+function parseMaster(aoa) {
+  const hi = aoa.findIndex(r => r.some(c => /part\s*no/i.test(String(c ?? ''))));
+  if (hi < 0) throw new Error('Could not find the "Part No." header row');
+  const h = aoa[hi].map(c => clean(c).toLowerCase());
+  const col = re => h.findIndex(x => re.test(x));
+  const ci = { pn: col(/part\s*no/), desc: col(/descr/), cls: col(/class/), un: col(/un\s*no/), sec: col(/section|pkg/), wt: col(/net\s*wt|weight/) };
+  const rows = [];
+  for (const r of aoa.slice(hi + 1)) {
+    const pn = digits(String(r[ci.pn] ?? '').replace(/12\s*NC/i, ''));
+    if (pn.length < 8) continue;
+    rows.push({ pn, desc: clean(r[ci.desc]), cls: clean(r[ci.cls]), un: digits(r[ci.un]), sec: clean(r[ci.sec]).toUpperCase(), wt: clean(r[ci.wt]) });
+  }
+  return rows;
+}
+const wtNum = s => { const m = String(s ?? '').match(/\d+(?:\.\d+)?/); return m ? parseFloat(m[0]) : null; };
+
+// ---- SDS text (all pages joined with newlines) ----
+function parseSDS(text, filename = '') {
+  const t = text.replace(/\u00a0/g, ' ');
+  const nc = (t.match(/12NC\s*:?\s*(\d{12})/) || [])[1] || (String(filename).match(/\d{12}/) || [])[0] || '';
+  const name = clean((t.match(/Product Name\s+([\s\S]*?)\s+(?:Other means|Pure substance|1\.2\.)/) || [])[1] || '');
+  const whm = t.match(/(\d+(?:\.\d+)?)\s*(?:WATT[\s-]*HOURS?|Wh)\b/i);
+  const s14 = t.search(/SECTION 14/i);
+  let iata = s14 >= 0 ? t.slice(s14) : '';
+  const cut = iata.search(/\bIMDG\b/); if (cut > 0) iata = iata.slice(0, cut);
+  const pick = re => clean((iata.match(re) || [])[1] || '');
+  const un = digits(pick(/14\.1[^\n]*?(?:UN|ID)\s*(\d{4})/i) || (iata.match(/UN\s?(\d{4})/) || [])[1]);
+  // PSN: text after "14.2 UN proper shipping name" up to 14.3, page footers removed
+  let psn = (iata.match(/14\.2\s*UN proper shipping name\s*([\s\S]*?)\s*14\.3/i) || [])[1] || '';
+  psn = clean(psn.replace(/Print Date[^\n]*\n?/g, ' ').replace(/P\d{10}-C\d+[^\n]*\n?/g, ' ').replace(/Revision date[^\n]*\n?/g, ' ').replace(/\n/g, ' '));
+  const cls = pick(/14\.3\s*Transport hazard class\(es\)\s*([0-9.]+)/i);
+  const pgRaw = pick(/14\.4\s*Packing group\s*([^\n]*?)(?:\s+Description|\n|$)/i);
+  const pg = /^(I{1,3})$/.test(pgRaw) ? pgRaw : '';
+  const cao = pick(/cargo only\s*(?:See\s*)?(\d{3})/i);
+  const pax = pick(/passenger\s*(Forbidden|(?:See\s*)?\d{3})/i);
+  return { nc, name, wh: whm ? parseFloat(whm[1]) : null, un, psn, cls, pg, cao, pax, filename };
+}
+
+// ---- Email table (array of rows of cell strings) ----
+function parseJobs(aoa) {
+  const hi = aoa.findIndex(r => r.some(c => /sku/i.test(c)) && r.some(c => /dn/i.test(c)));
+  if (hi < 0) return [];
+  const h = aoa[hi].map(c => clean(c).toLowerCase());
+  const col = re => h.findIndex(x => re.test(x));
+  const ci = { job: col(/job/), dn: col(/dn/), route: col(/route/), sku: col(/sku/), qty: col(/qty/), country: col(/country/), addr: col(/address/), com: col(/comment/) };
+  const get = (r, k) => ci[k] >= 0 ? String(r[ci[k]] ?? '') : '';
+  return aoa.slice(hi + 1).map(r => ({
+    job: clean(get(r, 'job')), dn: digits(get(r, 'dn')), route: clean(get(r, 'route')), sku: digits(get(r, 'sku')),
+    qty: parseInt(digits(get(r, 'qty')) || '1', 10), country: clean(get(r, 'country')).toUpperCase(),
+    address: get(r, 'addr').split('\n').map(clean).filter(Boolean).join('\n'), comment: clean(get(r, 'com'))
+  })).filter(j => j.dn || j.sku);
+}
+
+function countryName(cc) {
+  try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(cc) || cc; } catch { return cc; }
+}
+function consignee(address, cc) {
+  const lines = address.split('\n').map(clean).filter(Boolean);
+  if (cc && lines.length && lines[lines.length - 1].toUpperCase() === cc) lines.pop();
+  if (cc) lines.push(cc + ' ' + countryName(cc));
+  return lines.join('\n');
+}
+const titleCase = s => s.replace(/\b([a-z])/g, (m, c) => c.toUpperCase());
+const fmt = x => String(Math.round(x * 10000) / 10000);
+
+// ---- Rules: one job + its SDS + master list -> output row + flags ----
+function buildJob(job, sds, master, opts = {}) {
+  const remarks = opts.remarks || DEFAULT_REMARKS;
+  const flags = [];
+  const mls = master.filter(m => m.pn === job.sku), ml = mls[0];
+  if (mls.length > 1) flags.push(`SKU listed ${mls.length} times in master list`);
+  if (!sds) flags.push('No SDS for SKU ' + job.sku);
+  const un = sds?.un || '';
+  const comUN = (job.comment.match(/UN\s?(\d{4})/i) || [])[1] || '';
+  if (sds && !un) flags.push('No UN number in SDS');
+  if (ml && un && ml.un && ml.un !== un) flags.push(`UN mismatch (list ${ml.un} / SDS ${un})`);
+  if (comUN && un && comUN !== un) flags.push(`UN mismatch (email ${comUN} / SDS ${un})`);
+  const battery = BATTERY_UNS.includes(un);
+  let section = '', auth = '', pg = '';
+  if (un === '3480') {
+    if (sds.wh == null) flags.push('No Wh in SDS');
+    else { section = sds.wh > 100 ? 'IA' : 'IB'; auth = section === 'IB' ? 'IB' : ''; }
+    if (ml && section && ml.sec && ml.sec !== section) flags.push(`Section mismatch (list ${ml.sec} / SDS ${section} at ${sds.wh} Wh)`);
+  } else if (battery) {
+    flags.push(`No rule yet for battery UN${un}`);
+  } else if (un) {
+    pg = sds.pg; section = pg;
+    if (ml && ml.sec && pg && ml.sec !== pg) flags.push(`PG mismatch (list ${ml.sec} / SDS ${pg})`);
+  }
+  // Weight
+  let wt = '';
+  if (ml && wtNum(ml.wt) != null) wt = fmt(wtNum(ml.wt) * job.qty);
+  else if (battery) wt = fmt(DEF.batteryDefaultWt * job.qty);
+  else flags.push('SKU not in master list (no weight)');
+  // PSN
+  let psn = sds?.psn || '';
+  if (psn && !psn.includes('(')) psn = titleCase(psn);
+  // Remarks
+  let rem = '';
+  if (section) { rem = remarks[`${un}|${section}`] || ''; if (!rem) flags.push(`No remark rule for UN${un} ${section}`); }
+  const remarkOut = flags.length ? 'REVIEW: ' + flags.join('; ') : rem;
+  const dnRef = 'DN# ' + job.dn;
+  const main = ['#', '', DEF.jobDesc, DEF.shipper, consignee(job.address, job.country), DEF.airport, ' ', ' ', dnRef, DEF.shipType, un, psn, pg,
+    String(job.qty), DEF.pack, wt, DEF.packCode, job.dn, '1', auth, opts.user ?? 'Sarimah', dnRef, remarkOut, DEF.pickup, '', DEF.mode, 'DG Declaration', '1', ''];
+  return { job, sds, ml, un, section, auth, pg, wt, psn, wh: sds?.wh ?? null, remark: rem, flags, main };
+}
+
+function toTSV(results) {
+  const q = v => { v = String(v ?? ''); return /[\t\n"]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const blank = Array(29).fill('');
+  const pack = blank.slice(); pack[26] = 'Packaging'; pack[27] = '1';
+  const rows = [HEADER];
+  for (const r of results) rows.push(r.main, pack, blank);
+  return rows.map(r => r.map(q).join('\t')).join('\r\n') + '\r\n';
+}
+
+if (typeof module !== 'undefined') module.exports = { parseMaster, parseSDS, parseJobs, buildJob, toTSV, consignee, HEADER, DEFAULT_REMARKS };
+
+</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let master = [], rules = { ...DEFAULT_REMARKS }, results = [];
+let state = { jobs: [], sds: {}, over: {} };
+const say = (el, msg) => { $(el).textContent = msg; };
+try { const u = localStorage.getItem('dgUser'); if (u) $('user').value = u; } catch {}
+
+// ---------- jobs: paste ----------
+function cellText(el) {
+  let s = '';
+  const walk = n => {
+    if (n.nodeType === 3) { s += n.data.replace(/\s+/g, ' '); return; }
+    if (n.nodeType !== 1) return;
+    if (n.tagName === 'BR') { s += '\n'; return; }
+    for (const c of n.childNodes) walk(c);
+    if (/^(P|DIV|LI|H\d)$/.test(n.tagName)) s += '\n';
+  };
+  walk(el);
+  return s.split('\n').map(x => x.trim()).filter(Boolean).join('\n');
+}
+function htmlRows(html) {
+  const d = new DOMParser().parseFromString(html, 'text/html');
+  const ts = [...d.querySelectorAll('table')];
+  const t = ts.filter(x => /sku/i.test(x.textContent)).pop() || ts[0];
+  return t ? [...t.rows].map(r => [...r.cells].map(cellText)) : null;
+}
+function tsvRows(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (ch === '"') q = false; else cell += ch; }
+    else if (ch === '"' && cell === '') q = true;
+    else if (ch === '\t') { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+function addJobs(rows) {
+  const jobs = parseJobs(rows || []);
+  if (!jobs.length) { say('jobCount', 'No job table found. Copy the whole table, including the header row with "SKU".'); return; }
+  const seen = new Set(state.jobs.map(j => j.dn));
+  let added = 0;
+  for (const j of jobs) if (!seen.has(j.dn)) { state.jobs.push(j); seen.add(j.dn); added++; }
+  say('toast', `${added} job${added === 1 ? '' : 's'} added${jobs.length > added ? `, ${jobs.length - added} already listed` : ''}.`);
+  render();
+}
+$('paste').addEventListener('paste', e => {
+  const html = e.clipboardData?.getData('text/html');
+  const text = e.clipboardData?.getData('text/plain') || '';
+  e.preventDefault();
+  $('paste').value = text;
+  addJobs((html && htmlRows(html)) || tsvRows(text));
+});
+$('clearJobs').addEventListener('click', () => { state.jobs = []; state.over = {}; $('paste').value = ''; say('toast', 'Jobs cleared.'); render(); });
+
+// ---------- SDS ----------
+async function pdfText(buf) {
+  const doc = await pdfjsLib.getDocument({ data: new Uint8Array(buf), isEvalSupported: false }).promise;
+  let out = '';
+  for (let p = 1; p <= doc.numPages; p++) {
+    const tc = await (await doc.getPage(p)).getTextContent();
+    for (const it of tc.items) out += it.str + (it.hasEOL ? '\n' : ' ');
+    out += '\n';
+  }
+  return out;
+}
+async function addSDS(files) {
+  if (!window.pdfjsLib) { say('sdsMsg', 'The PDF reader did not load. Reload the page and try again.'); return; }
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const list = [...files].filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+  let i = 0;
+  for (const f of list) {
+    say('sdsMsg', `Reading ${++i} of ${list.length}: ${f.name}`);
+    try {
+      const s = parseSDS(await pdfText(await f.arrayBuffer()), f.name);
+      s.name = s.name.replace(/\s+/g, ' ');
+      if (!s.nc) { say('toast', `${f.name}: no 12NC number found, so it can't be matched to a job.`); continue; }
+      state.sds[s.nc] = s;
+    } catch (err) { say('toast', `${f.name} could not be read (${err.message || err}).`); }
+  }
+  say('sdsMsg', `${Object.keys(state.sds).length} SDS loaded.`);
+  render();
+}
+$('sdsFile').addEventListener('change', e => { addSDS(e.target.files); e.target.value = ''; });
+const drop = $('drop');
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); addSDS(e.dataTransfer.files); });
+
+// ---------- render ----------
+function tsv() {
+  return toTSV(results.map(r => { const m = r.main.slice(); if (state.over[r.job.dn] != null) m[22] = state.over[r.job.dn]; return { main: m }; }));
+}
+function render() {
+  const user = $('user').value.trim();
+  results = state.jobs.map(j => buildJob(j, state.sds[j.sku], master, { remarks: rules, user }));
+  const needed = new Set(state.jobs.map(j => j.sku));
+  $('sdsList').innerHTML = Object.values(state.sds).map(s =>
+    `<span class="chip${needed.size && !needed.has(s.nc) ? ' bad' : ''}" title="${esc(s.name)}">${esc(s.nc)} · UN${esc(s.un || '?')}${s.wh != null ? ' · ' + esc(s.wh) + ' Wh' : ''}${s.pg ? ' · PG ' + esc(s.pg) : ''}</span>`).join('');
+  const missing = [...needed].filter(k => !state.sds[k]);
+  if (state.jobs.length) say('jobCount', `${state.jobs.length} job${state.jobs.length === 1 ? '' : 's'}` + (missing.length ? ` · SDS still needed for ${missing.join(', ')}` : ' · all SDS in'));
+  else say('jobCount', 'No jobs yet');
+  const rev = results.filter(r => (state.over[r.job.dn] ?? r.main[22]).startsWith('REVIEW')).length;
+  say('nJobs', results.length); say('nRev', rev);
+  $('empty').hidden = !!results.length; $('tblWrap').hidden = !results.length;
+  $('dl').disabled = $('copy').disabled = !results.length;
+  $('rows').innerHTML = results.map(r => {
+    const rem = state.over[r.job.dn] ?? r.main[22];
+    const sec = r.section ? r.section + (r.auth ? ' · Auth IB' : '') : '';
+    const wtNote = r.wt && !r.ml ? ' (default)' : '';
+    return `<tr class="${rem.startsWith('REVIEW') ? 'flag' : ''}">
+      <td>${esc(r.job.job)} <span class="tag ${rem.startsWith('REVIEW') ? 'rv">Review' : 'ok">OK'}</span></td>
+      <td class="num">${esc(r.job.dn)}</td><td class="num">${esc(r.job.sku)}</td><td>${esc(r.job.qty)}</td><td>${esc(r.job.country)}</td>
+      <td>${esc(r.un)}</td><td>${esc(sec)}</td><td>${r.wh != null ? esc(r.wh) : ''}</td><td class="num">${esc(r.wt)}${wtNote}</td>
+      <td><input data-dn="${esc(r.job.dn)}" value="${esc(rem)}" aria-label="Remarks for DN ${esc(r.job.dn)}"></td></tr>`;
+  }).join('');
+}
+$('rows').addEventListener('change', e => {
+  const dn = e.target.dataset.dn; if (!dn) return;
+  const r = results.find(x => x.job.dn === dn);
+  if (r && e.target.value === r.main[22]) delete state.over[dn]; else state.over[dn] = e.target.value;
+  render();
+});
+$('user').addEventListener('change', () => { try { localStorage.setItem('dgUser', $('user').value.trim()); } catch {} render(); });
+
+// ---------- output ----------
+const today = () => { const d = new Date(); return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`; };
+$('copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(tsv()); say('toast', 'TSV copied. Paste it into the import or a text file.'); }
+  catch { say('toast', 'Copy was blocked by the browser. Use Download instead.'); }
+});
+$('dl').addEventListener('click', () => {
+  const url = URL.createObjectURL(new Blob([tsv()], { type: 'text/tab-separated-values' }));
+  const a = document.createElement('a'); a.href = url; a.download = `UPS_DG_${today()}.tsv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  say('toast', 'Downloaded ' + a.download + '.');
+});
+
+// ---------- master list ----------
+function showMaster(meta) {
+  say('mlStatus', master.length ? `${master.length} parts · ${meta?.filename || 'loaded'}${meta?.updatedAt ? ' · ' + new Date(meta.updatedAt).toLocaleDateString() : ''}` : 'Not loaded. Upload the .xlsx.');
+}
+$('mlFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const wb = XLSX.read(new Uint8Array(await f.arrayBuffer()), { type: 'array' });
+    const rows = parseMaster(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' }));
+    if (!rows.length) throw new Error('no part rows found');
+    const meta = { filename: f.name, updatedAt: Date.now() };
+    master = rows; showMaster(meta); render();
+    try { localStorage.setItem('dgMaster', JSON.stringify({ rows, ...meta })); say('toast', `Master list updated in this browser (${rows.length} parts).`); }
+    catch { say('toast', `Master list loaded for this session only (${rows.length} parts).`); }
+  } catch (err) { say('toast', `Could not read that master list: ${err.message || err}`); }
+});
+
+// ---------- rules ----------
+function drawRules() {
+  $('rules').innerHTML = Object.entries(rules).map(([k, v], i) => { const [un, sec] = k.split('|');
+    return `<div class="rule" data-i="${i}"><input aria-label="UN" value="${esc(un)}" placeholder="UN"><input aria-label="Section or PG" value="${esc(sec)}" placeholder="IA / II"><input aria-label="Remark" value="${esc(v)}"><button type="button" aria-label="Remove rule">✕</button></div>`; }).join('');
+}
+function readRules() {
+  const m = {};
+  for (const r of $('rules').querySelectorAll('.rule')) { const [a, b, c] = [...r.querySelectorAll('input')].map(x => x.value.trim()); if (a && b) m[`${a.replace(/\D/g, '')}|${b.toUpperCase()}`] = c; }
+  return m;
+}
+$('rules').addEventListener('click', e => { if (e.target.tagName === 'BUTTON') { e.target.parentElement.remove(); } });
+$('addRule').addEventListener('click', () => { rules = { ...readRules(), '|': '' }; drawRules(); });
+$('saveRules').addEventListener('click', async () => {
+  rules = readRules(); drawRules(); render();
+  try { localStorage.setItem('dgRules', JSON.stringify(rules)); say('rulesMsg', 'Saved in this browser.'); }
+  catch { say('rulesMsg', 'Saved for this session only.'); }
+});
+drawRules();
+
+// ---------- boot: built-in master list, browser overrides ----------
+let saved = null;
+try { saved = JSON.parse(localStorage.getItem('dgMaster') || 'null'); } catch {}
+const built = MASTER_DEFAULT;
+const pick = saved && saved.updatedAt > built.updatedAt ? saved : built;
+master = pick.rows; showMaster(pick);
+try { const r = JSON.parse(localStorage.getItem('dgRules') || 'null'); if (r) { rules = r; drawRules(); } } catch {}
+render();
+}
+</script>
+</body>
+</html>
